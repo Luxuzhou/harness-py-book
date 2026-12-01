@@ -22,7 +22,7 @@ harness_py_pro — 生产级Harness框架
   engine.py          — 核心循环（并行工具+Hook+权限+压缩+成本+指标）
   compact.py         — 四级压缩 + 迭代摘要 + 孤儿修复
   prompt.py          — CLAUDE.md发现 + 安全扫描 + 角色注入
-  loop_guard.py      — 循环守卫（4种检测）
+  loop_guard.py      — 循环守卫（重复调用、连续失败、两工具交替）
   token_budget.py    — Token精确估算 + 五区预算 + CostTracker
   observe.py         — 结构化Logger + Metrics + SessionAnalyzer
   memory.py          — Memory CRUD + Dream整理

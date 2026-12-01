@@ -6,16 +6,18 @@
   - check_pre():  执行前检测，返回 Block / Proceed
   - check_post(): 执行后检测，返回 Warn / Halt / Continue
 
-阈值（与 TUI 一致）：
+相同调用和连续失败阈值（与 TUI 一致）：
   - IDENTICAL_CALL_BLOCK_THRESHOLD = 3  相同调用第 3 次阻止执行
   - FAILURE_WARN_THRESHOLD       = 3  同一工具连续失败 3 次警告
   - FAILURE_HALT_THRESHOLD       = 8  同一工具连续失败 8 次终止
+
+第 3.5.4 节的交替检测默认检查最近 6 次工具调用，匹配 [A, B] × 3 时提醒。
 """
 
 from __future__ import annotations
 
 import json
-from collections import defaultdict
+from collections import defaultdict, deque
 from dataclasses import dataclass, field
 
 
@@ -33,7 +35,10 @@ class LoopGuard:
     检测机制：
     1. 相同调用重复（pre）→ Block
     2. 同一工具连续失败（post）→ Warn @ 3, Halt @ 8
+    3. 两种工具交替调用（post）→ Warn
     """
+
+    alternation_window: int = field(default=6, kw_only=True)
 
     # --- 内部状态 ---
     _call_counts: dict[tuple[str, str], int] = field(
@@ -43,6 +48,12 @@ class LoopGuard:
         default_factory=lambda: defaultdict(int)
     )
     _intervention_count: int = 0
+    _recent_tools: deque[str] = field(init=False, repr=False)
+
+    def __post_init__(self):
+        if self.alternation_window < 4 or self.alternation_window % 2:
+            raise ValueError('alternation_window must be an even integer of at least 4')
+        self._recent_tools = deque(maxlen=self.alternation_window)
 
     # ------------------------------------------------------------------
     # Pre-execution: identical-call blocking
@@ -73,7 +84,7 @@ class LoopGuard:
         return 'proceed', ''
 
     # ------------------------------------------------------------------
-    # Post-execution: per-tool failure warn / halt
+    # Post-execution: per-tool failures and alternating calls
     # ------------------------------------------------------------------
     def check_post(
         self,
@@ -88,11 +99,12 @@ class LoopGuard:
           action='warn'     → 注入警告消息（模型下轮可见）
           action='halt'     → 终止 Agent 循环
         """
+        self._recent_tools.append(tool_name)
         if success:
             self._failure_counts[tool_name] = 0
-            return 'continue', ''
+        else:
+            self._failure_counts[tool_name] += 1
 
-        self._failure_counts[tool_name] += 1
         failures = self._failure_counts[tool_name]
 
         if failures >= FAILURE_HALT_THRESHOLD:
@@ -109,6 +121,17 @@ class LoopGuard:
                 f'Consider changing your approach.'
             )
 
+        if len(self._recent_tools) == self.alternation_window:
+            recent = list(self._recent_tools)
+            first, second = recent[:2]
+            repetitions = self.alternation_window // 2
+            if first != second and recent == [first, second] * repetitions:
+                self._intervention_count += 1
+                return 'warn', (
+                    f'检测到交替循环：`{first}` 与 `{second}` 已交替调用 {repetitions} 轮。'
+                    '请先用 grep_search 或 glob_search 定位多处，再批量修改或调整计划。'
+                )
+
         return 'continue', ''
 
     # ------------------------------------------------------------------
@@ -122,10 +145,11 @@ class LoopGuard:
         }
 
     def reset(self):
-        """重置所有计数器。"""
+        """重置计数器及近期工具调用。"""
         self._call_counts.clear()
         self._failure_counts.clear()
         self._intervention_count = 0
+        self._recent_tools.clear()
 
 
 # ----------------------------------------------------------------------

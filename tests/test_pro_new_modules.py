@@ -491,6 +491,80 @@ def test_loop_guard_paginated_reads_not_blocked():
         assert action == 'proceed', f'offset={offset} 不应被 block'
 
 
+@pytest.mark.parametrize('tools', [
+    ['read_file'] * 6,
+    ['read_file', 'edit_file', 'grep_search'] * 2,
+])
+def test_loop_guard_does_not_warn_for_non_alternating_calls(tools):
+    from harness_py_pro.loop_guard import LoopGuard
+
+    guard = LoopGuard()
+    for tool in tools:
+        assert guard.check_post(tool, True) == ('continue', '')
+
+
+def test_loop_guard_alternation_uses_sliding_window_and_reset():
+    from harness_py_pro.loop_guard import LoopGuard
+
+    guard = LoopGuard()
+    for tool in ['grep_search', 'read_file', 'edit_file', 'read_file', 'edit_file', 'read_file']:
+        assert guard.check_post(tool, True) == ('continue', '')
+
+    action, message = guard.check_post('edit_file', True)
+    assert action == 'warn'
+    assert '交替循环' in message
+    assert guard.stats['interventions'] == 1
+
+    guard.reset()
+    assert guard.check_post('read_file', True) == ('continue', '')
+    assert guard.stats['interventions'] == 0
+
+
+def test_engine_warns_model_on_sixth_alternating_call(tmp_path):
+    from harness_py_pro.config import AgentConfig, ModelConfig
+    from harness_py_pro.engine import run
+
+    calls = []
+    for index in range(3):
+        path = f'part{index}.txt'
+        (tmp_path / path).write_text('before', encoding='utf-8')
+        calls.extend([
+            ('read_file', {'path': path}),
+            ('edit_file', {'path': path, 'old_string': 'before', 'new_string': 'after'}),
+        ])
+
+    class AlternatingClient:
+        def complete(self, messages, tools=None):
+            tool_results = [m for m in messages if m['role'] == 'tool']
+            index = len(tool_results)
+            if index == len(calls):
+                results = [json.loads(m['content']) for m in tool_results]
+                assert all(result['ok'] for result in results)
+                warned = ['[LOOP GUARD]' in result['content'] for result in results]
+                assert warned == [False] * 5 + [True]
+                assert '交替循环' in results[-1]['content']
+                return {'content': 'done', 'tool_calls': []}
+
+            name, args = calls[index]
+            return {'tool_calls': [{
+                'id': f'call_{index}',
+                'type': 'function',
+                'function': {'name': name, 'arguments': json.dumps(args)},
+            }]}
+
+    result = run(
+        'Edit three files',
+        model_config=ModelConfig(model='gpt-4o', api_key='test-key', base_url='https://example.com'),
+        agent_config=AgentConfig(cwd=tmp_path, allow_write=True, max_iterations=7),
+        completion_client=AlternatingClient(),
+        verbose=False,
+    )
+
+    assert result.stop_reason == 'stop'
+    assert result.tool_calls == 6
+    assert result.guard_stats['interventions'] == 1
+
+
 def test_loop_guard_failure_warn_at_three_halt_at_eight():
     """同一工具连续失败 3 次 warn，8 次 halt（对齐 TUI）。"""
     from harness_py_pro.loop_guard import LoopGuard

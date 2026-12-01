@@ -4,7 +4,7 @@
 演示三轮安全约束迭代，全部使用真实框架代码。
 无需API key，无需外部依赖。
 
-用法: python examples/ch03_agent_loop.py
+用法: python examples/ch03_safety_demo.py
 """
 
 import sys
@@ -16,6 +16,7 @@ from pathlib import Path
 from harness_py.config import AgentConfig
 from harness_py.tools import execute_tool, _check_path_escape
 from harness_py.loop_guard import LoopGuard
+from harness_py_pro.loop_guard import LoopGuard as ProLoopGuard
 from harness_py_pro.sandbox import Sandbox, NetworkPolicy, FilesystemPolicy, PermissionMode
 
 
@@ -135,7 +136,7 @@ def demo_round3():
 def demo_loop_guard():
     """演示LoopGuard检测死循环（无需API）。"""
     print('=== LoopGuard 死循环检测 ===')
-    print('模拟Agent反复调用同一工具的场景\n')
+    print('模拟 Agent 的工具调用和执行结果\n')
 
     guard = LoopGuard(
         max_identical_calls=3,
@@ -187,6 +188,13 @@ def demo_loop_guard():
         intervene, msg = guard.check(tool_name, tool_args, True, 'ok')
         status = '介入' if intervene else '正常'
         print(f'    {tool_name} -> {status}')
+
+    # 场景4：第 3.5.4 节的 Pro 版交替检测
+    print('  场景4: 两种工具交替调用三轮（Pro 版）')
+    pro_guard = ProLoopGuard()
+    for index, tool_name in enumerate(['read_file', 'edit_file'] * 3, start=1):
+        action, message = pro_guard.check_post(tool_name, success=True)
+        print(f'    第{index}次 {tool_name} -> {action} {message}'.rstrip())
 
     print()
 

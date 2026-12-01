@@ -785,7 +785,7 @@ def run(
                     result.output = tool_content
                     result.stop_reason = 'acceptance_passed'
 
-                # Phase 3: Post-execution LoopGuard (failure warn/halt)
+                # Phase 3: Post-execution LoopGuard (failures and alternating calls)
                 action, guard_msg = guard.check_post(tool_name, ok)
                 if action == 'halt':
                     metrics.guard_interventions += 1
